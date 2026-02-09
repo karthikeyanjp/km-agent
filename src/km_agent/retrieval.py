@@ -43,11 +43,16 @@ class KnowledgeRetriever:
         cls,
         persist_dir: Path,
         embedding_model: str,
+        embedding_dimensions: int | None = None,
         top_k: int = 8,
         default_topics: list[str] | None = None,
     ) -> "KnowledgeRetriever":
         retriever = cls(top_k=top_k, default_topics=default_topics)
-        index = load_index(persist_dir=persist_dir, embedding_model=embedding_model)
+        index = load_index(
+            persist_dir=persist_dir,
+            embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
+        )
         retriever._backend = "local"
         retriever._retriever = index.as_retriever(similarity_top_k=max(top_k * 3, top_k))
         return retriever
@@ -58,6 +63,7 @@ class KnowledgeRetriever:
         postgres_dsn: str,
         pg_table: str,
         embedding_model: str,
+        embedding_dimensions: int | None = None,
         top_k: int = 8,
         default_topics: list[str] | None = None,
     ) -> "KnowledgeRetriever":
@@ -65,7 +71,10 @@ class KnowledgeRetriever:
         retriever._backend = "postgres"
         retriever._postgres_dsn = postgres_dsn
         retriever._pg_table = pg_table
-        retriever._embed_model = OpenAIEmbedding(model=embedding_model)
+        kwargs = {"model": embedding_model}
+        if embedding_dimensions is not None:
+            kwargs["dimensions"] = embedding_dimensions
+        retriever._embed_model = OpenAIEmbedding(**kwargs)
         return retriever
 
     def retrieve(

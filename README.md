@@ -38,6 +38,7 @@ Agentic RAG over local MkDocs-style markdown in `docs/`, built with:
 - `OpenAI`
   - `text-embedding-3-*` for embeddings and `gpt-4o-mini` (configurable) for response generation.
   - Chosen for reliable embeddings + model quality in one provider.
+  - For pgvector IVFFlat indexing, embedding dimensions must be `<= 2000`.
 - `psycopg` + `pgvector`
   - Used for Postgres schema management, upserts, and vector similarity queries (`<=>`).
   - Chosen to support production-style persistent retrieval storage.
@@ -84,6 +85,12 @@ Build directly into PostgreSQL (pgvector):
 
 ```bash
 km-agent build-index --backend postgres --postgres-dsn "postgresql://postgres:postgres@localhost:5432/km_agent" --pg-table km_agent_chunks
+```
+
+If you use `text-embedding-3-large`, set dimensions to `2000` (or lower) for IVFFlat:
+
+```bash
+km-agent build-index --backend postgres --embedding-model text-embedding-3-large --embedding-dimensions 2000 --postgres-dsn "postgresql://postgres:postgres@localhost:5432/km_agent" --pg-table km_agent_chunks
 ```
 
 This supports nested corpora such as:
@@ -163,3 +170,4 @@ km-agent eval --min-hit-rate 0.70
 - It supports two backends: `local` (LlamaIndex persisted index) and `postgres` (pgvector).
 - It uses dense retrieval with a lexical re-rank heuristic for better code/config matches.
 - The eval harness reports `hit_rate`, `MRR`, and recall for expected topics/paths/keywords/headings.
+- pgvector IVFFlat index cannot be created for vector dimensions > `2000`; use `OPENAI_EMBEDDING_DIMENSIONS=2000` or `text-embedding-3-small`.

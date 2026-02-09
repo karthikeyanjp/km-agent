@@ -11,11 +11,16 @@ from km_agent.ingestion import ChunkRecord, load_markdown_documents
 from km_agent.pgvector_backend import PgVectorRow, ensure_pgvector_table, upsert_pgvector_rows
 
 
-def build_index(docs_dir: Path, persist_dir: Path, embedding_model: str) -> dict[str, int]:
+def build_index(
+    docs_dir: Path,
+    persist_dir: Path,
+    embedding_model: str,
+    embedding_dimensions: int | None = None,
+) -> dict[str, int]:
     docs, records = load_markdown_documents(docs_dir)
     persist_dir.mkdir(parents=True, exist_ok=True)
 
-    Settings.embed_model = OpenAIEmbedding(model=embedding_model)
+    Settings.embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
     index = VectorStoreIndex.from_documents(docs, show_progress=True)
     index.storage_context.persist(persist_dir=str(persist_dir))
     _write_manifest(persist_dir, records)
@@ -31,6 +36,7 @@ def build_index(docs_dir: Path, persist_dir: Path, embedding_model: str) -> dict
 def build_index_pgvector(
     docs_dir: Path,
     embedding_model: str,
+    embedding_dimensions: int | None,
     postgres_dsn: str,
     pg_table: str,
     reset_table: bool = False,
@@ -40,7 +46,7 @@ def build_index_pgvector(
     if not records:
         return {"documents": 0, "chunks": 0, "files": 0, "topics": 0}
 
-    Settings.embed_model = OpenAIEmbedding(model=embedding_model)
+    Settings.embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
     embed_model = Settings.embed_model
 
     texts = [record.text for record in records]
@@ -80,8 +86,8 @@ def build_index_pgvector(
     }
 
 
-def load_index(persist_dir: Path, embedding_model: str):
-    Settings.embed_model = OpenAIEmbedding(model=embedding_model)
+def load_index(persist_dir: Path, embedding_model: str, embedding_dimensions: int | None = None):
+    Settings.embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
     storage_context = StorageContext.from_defaults(persist_dir=str(persist_dir))
     return load_index_from_storage(storage_context)
 
@@ -102,3 +108,10 @@ def _embed_texts(embed_model, texts: list[str], batch_size: int = 64) -> list[li
             vectors.extend(embed_model.get_text_embedding_batch(texts[i : i + batch_size]))
         return vectors
     return [embed_model.get_text_embedding(text) for text in texts]
+
+
+def _create_openai_embedding(embedding_model: str, embedding_dimensions: int | None):
+    kwargs = {"model": embedding_model}
+    if embedding_dimensions is not None:
+        kwargs["dimensions"] = embedding_dimensions
+    return OpenAIEmbedding(**kwargs)

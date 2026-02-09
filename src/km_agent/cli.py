@@ -39,6 +39,9 @@ def build_index_cmd(
     docs_dir: Path | None = typer.Option(None, help="Path to docs directory."),
     persist_dir: Path | None = typer.Option(None, help="Path to index persistence directory."),
     embedding_model: str | None = typer.Option(None, help="OpenAI embedding model name."),
+    embedding_dimensions: int | None = typer.Option(
+        None, help="Optional embedding dimensions override (for OpenAI text-embedding-3 models)."
+    ),
     backend: str | None = typer.Option(None, help="Index backend: local or postgres."),
     postgres_dsn: str | None = typer.Option(None, help="PostgreSQL DSN for pgvector backend."),
     pg_table: str | None = typer.Option(None, help="PostgreSQL table name for pgvector backend."),
@@ -52,6 +55,7 @@ def build_index_cmd(
     docs_dir = docs_dir or cfg.docs_dir
     persist_dir = persist_dir or cfg.persist_dir
     embedding_model = embedding_model or cfg.embedding_model
+    embedding_dimensions = embedding_dimensions if embedding_dimensions is not None else cfg.embedding_dimensions
     backend = _normalize_backend(backend or cfg.backend)
     postgres_dsn = postgres_dsn or cfg.postgres_dsn
     pg_table = pg_table or cfg.pgvector_table
@@ -64,6 +68,7 @@ def build_index_cmd(
         stats = build_index_pgvector(
             docs_dir=docs_dir,
             embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
             postgres_dsn=postgres_dsn,
             pg_table=pg_table,
             reset_table=reset_table,
@@ -74,7 +79,12 @@ def build_index_cmd(
             f"chunks={stats['chunks']} documents={stats['documents']}"
         )
     else:
-        stats = build_index(docs_dir=docs_dir, persist_dir=persist_dir, embedding_model=embedding_model)
+        stats = build_index(
+            docs_dir=docs_dir,
+            persist_dir=persist_dir,
+            embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
+        )
         typer.echo(
             "Local index built in "
             f"{persist_dir} | topics={stats['topics']} files={stats['files']} "
@@ -89,6 +99,9 @@ def ask_cmd(
     docs_dir: Path | None = typer.Option(None, help="Path to docs directory."),
     model: str | None = typer.Option(None, help="OpenAI chat model."),
     embedding_model: str | None = typer.Option(None, help="OpenAI embedding model."),
+    embedding_dimensions: int | None = typer.Option(
+        None, help="Optional embedding dimensions override (must match indexed vectors)."
+    ),
     top_k: int = typer.Option(8, help="Retriever top-k."),
     topic: list[str] | None = typer.Option(
         None, "--topic", help="Restrict retrieval to topic(s). Repeat or pass comma-separated values."
@@ -106,6 +119,7 @@ def ask_cmd(
     docs_dir = docs_dir or cfg.docs_dir
     model = model or cfg.chat_model
     embedding_model = embedding_model or cfg.embedding_model
+    embedding_dimensions = embedding_dimensions if embedding_dimensions is not None else cfg.embedding_dimensions
     topic_filters = _normalize_topic_inputs(topic)
     backend = _normalize_backend(backend or cfg.backend)
     postgres_dsn = postgres_dsn or cfg.postgres_dsn
@@ -117,6 +131,7 @@ def ask_cmd(
             postgres_dsn=postgres_dsn,
             pg_table=pg_table,
             embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
             top_k=top_k,
             default_topics=topic_filters,
         )
@@ -124,6 +139,7 @@ def ask_cmd(
         retriever = KnowledgeRetriever.from_persist_dir(
             persist_dir=persist_dir,
             embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
             top_k=top_k,
             default_topics=topic_filters,
         )
@@ -138,6 +154,9 @@ def chat_cmd(
     docs_dir: Path | None = typer.Option(None, help="Path to docs directory."),
     model: str | None = typer.Option(None, help="OpenAI chat model."),
     embedding_model: str | None = typer.Option(None, help="OpenAI embedding model."),
+    embedding_dimensions: int | None = typer.Option(
+        None, help="Optional embedding dimensions override (must match indexed vectors)."
+    ),
     top_k: int = typer.Option(8, help="Retriever top-k."),
     topic: list[str] | None = typer.Option(
         None, "--topic", help="Restrict retrieval to topic(s). Repeat or pass comma-separated values."
@@ -155,6 +174,7 @@ def chat_cmd(
     docs_dir = docs_dir or cfg.docs_dir
     model = model or cfg.chat_model
     embedding_model = embedding_model or cfg.embedding_model
+    embedding_dimensions = embedding_dimensions if embedding_dimensions is not None else cfg.embedding_dimensions
     topic_filters = _normalize_topic_inputs(topic)
     backend = _normalize_backend(backend or cfg.backend)
     postgres_dsn = postgres_dsn or cfg.postgres_dsn
@@ -166,6 +186,7 @@ def chat_cmd(
             postgres_dsn=postgres_dsn,
             pg_table=pg_table,
             embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
             top_k=top_k,
             default_topics=topic_filters,
         )
@@ -173,6 +194,7 @@ def chat_cmd(
         retriever = KnowledgeRetriever.from_persist_dir(
             persist_dir=persist_dir,
             embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
             top_k=top_k,
             default_topics=topic_filters,
         )
@@ -198,6 +220,9 @@ def eval_cmd(
     eval_file: Path = typer.Option(Path("eval/questions.yaml"), help="YAML file containing evaluation cases."),
     persist_dir: Path | None = typer.Option(None, help="Path to index persistence directory."),
     embedding_model: str | None = typer.Option(None, help="OpenAI embedding model."),
+    embedding_dimensions: int | None = typer.Option(
+        None, help="Optional embedding dimensions override (must match indexed vectors)."
+    ),
     top_k: int = typer.Option(8, help="Default retriever top-k."),
     topic: list[str] | None = typer.Option(
         None, "--topic", help="Restrict retrieval to topic(s). Repeat or pass comma-separated values."
@@ -217,6 +242,7 @@ def eval_cmd(
 
     persist_dir = persist_dir or cfg.persist_dir
     embedding_model = embedding_model or cfg.embedding_model
+    embedding_dimensions = embedding_dimensions if embedding_dimensions is not None else cfg.embedding_dimensions
     topic_filters = _normalize_topic_inputs(topic)
     backend = _normalize_backend(backend or cfg.backend)
     postgres_dsn = postgres_dsn or cfg.postgres_dsn
@@ -235,6 +261,7 @@ def eval_cmd(
             postgres_dsn=postgres_dsn,
             pg_table=pg_table,
             embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
             top_k=top_k,
             default_topics=topic_filters,
         )
@@ -242,6 +269,7 @@ def eval_cmd(
         retriever = KnowledgeRetriever.from_persist_dir(
             persist_dir=persist_dir,
             embedding_model=embedding_model,
+            embedding_dimensions=embedding_dimensions,
             top_k=top_k,
             default_topics=topic_filters,
         )

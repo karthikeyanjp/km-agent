@@ -14,6 +14,7 @@ class AppConfig:
     persist_dir: Path
     chat_model: str
     embedding_model: str
+    embedding_dimensions: int | None
     postgres_dsn: str
     pgvector_table: str
 
@@ -25,6 +26,8 @@ def load_config() -> AppConfig:
     persist_dir = Path(os.getenv("RAG_PERSIST_DIR", ".rag/index"))
     chat_model = os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini")
     embedding_model = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-large")
+    raw_embedding_dimensions = os.getenv("OPENAI_EMBEDDING_DIMENSIONS", "").strip()
+    embedding_dimensions: int | None = int(raw_embedding_dimensions) if raw_embedding_dimensions else None
     postgres_dsn = os.getenv("POSTGRES_DSN", "").strip()
     pgvector_table = os.getenv("PGVECTOR_TABLE", "km_agent_chunks").strip()
     return AppConfig(
@@ -33,6 +36,7 @@ def load_config() -> AppConfig:
         persist_dir=persist_dir,
         chat_model=chat_model,
         embedding_model=embedding_model,
+        embedding_dimensions=embedding_dimensions,
         postgres_dsn=postgres_dsn,
         pgvector_table=pgvector_table,
     )
