@@ -1,0 +1,49 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: km-agent-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: km_agent
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d km_agent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: km-agent-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4o-mini}
+      OPENAI_EMBEDDING_MODEL: ${OPENAI_EMBEDDING_MODEL:-text-embedding-3-large}
+      OPENAI_EMBEDDING_DIMENSIONS: ${OPENAI_EMBEDDING_DIMENSIONS:-2000}
+      RAG_BACKEND: ${RAG_BACKEND:-postgres}
+      RAG_DOCS_DIR: /app/docs
+      RAG_PERSIST_DIR: /app/.rag/index
+      POSTGRES_DSN: postgresql://postgres:postgres@db:5432/km_agent
+      PGVECTOR_TABLE: ${PGVECTOR_TABLE:-km_agent_chunks}
+      KM_AGENT_API_KEY: ${KM_AGENT_API_KEY:-}
+      KM_AGENT_API_HOST: 0.0.0.0
+      KM_AGENT_API_PORT: 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./docs:/app/docs:ro
+      - ./.rag:/app/.rag
+
+volumes:
+  pgdata:

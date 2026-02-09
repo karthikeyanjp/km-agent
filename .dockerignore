@@ -1,0 +1,14 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.rag
+.env
+docs
+eval/results
+build
+dist
+*.egg-info

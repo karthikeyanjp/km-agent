@@ -26,6 +26,10 @@ Agentic RAG over local MkDocs-style markdown in `docs/`, built with:
   - Ingestion/indexing writes retrieval data; agent layer only reads via tools (`search_docs`, `read_source`).
 - Decision: preserve source metadata in every chunk.
   - `topic`, `path`, `heading`, `is_code`, `language` are always attached for filtering/citations.
+- Decision: expose production runtime as an API service.
+  - FastAPI layer wraps indexing/retrieval/ask operations behind typed HTTP endpoints.
+- Decision: schema lifecycle should be explicit.
+  - Alembic migrations are used to bootstrap pgvector schema objects in deployment environments.
 
 ## Library Decisions
 
@@ -39,9 +43,16 @@ Agentic RAG over local MkDocs-style markdown in `docs/`, built with:
   - `text-embedding-3-*` for embeddings and `gpt-4o-mini` (configurable) for response generation.
   - Chosen for reliable embeddings + model quality in one provider.
   - For pgvector IVFFlat indexing, embedding dimensions must be `<= 2000`.
+- `FastAPI`
+  - Used for production API endpoints (`/v1/ask`, `/v1/retrieve`, `/v1/build-index`, `/v1/topics`).
+  - Chosen for typed request/response schemas and operational deployment simplicity.
+- `Alembic` + `SQLAlchemy`
+  - Used for database schema migrations and pgvector bootstrap in managed environments.
 - `psycopg` + `pgvector`
   - Used for Postgres schema management, upserts, and vector similarity queries (`<=>`).
   - Chosen to support production-style persistent retrieval storage.
+- `rank-bm25`
+  - Used to add lexical BM25 scoring on retrieved candidates for hybrid ranking.
 
 ## Chunking and Indexing Decisions
 
@@ -55,7 +66,8 @@ Agentic RAG over local MkDocs-style markdown in `docs/`, built with:
   - Topic is derived from first docs path segment (`docs/<topic>/...`).
   - Enables `--topic` filtering in `ask`, `chat`, and `eval`.
 - Retrieval strategy:
-  - Dense similarity first (local index or pgvector cosine similarity), then lexical overlap re-rank.
+  - Dense retrieval first (local index or pgvector cosine similarity), then hybrid re-rank with BM25 + lexical overlap.
+  - Final score uses weighted fusion: `0.70 * vector + 0.20 * BM25 + 0.10 * lexical overlap`.
   - Keeps semantic recall while improving keyword/config/code match precision.
   - Automatic topic-router is applied when no `--topic` filter is provided:
     - Step 1: lexical routing against known topic names.
@@ -104,6 +116,71 @@ docs/
   mkdocs/...
   abc/...
   xyz/...
+```
+
+## Run API
+
+Run the FastAPI server locally:
+
+```bash
+km-agent-api
+```
+
+Sample API calls:
+
+```bash
+curl -X GET "http://localhost:8000/health"
+```
+
+```bash
+curl -X POST "http://localhost:8000/v1/retrieve" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"How does nav work?","backend":"postgres","top_k":5}'
+```
+
+```bash
+curl -X POST "http://localhost:8000/v1/ask" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"How does nav work?","backend":"postgres","top_k":6}'
+```
+
+If `KM_AGENT_API_KEY` is set, include header `X-API-Key: <value>`.
+
+## Alembic Migrations
+
+Create/upgrade schema objects (including pgvector extension and default chunk table):
+
+```bash
+alembic upgrade head
+```
+
+Show migration state:
+
+```bash
+alembic current
+alembic history
+```
+
+Migration reads:
+
+- `POSTGRES_DSN` for database connection
+- `PGVECTOR_TABLE` for table name (default `km_agent_chunks`)
+- `OPENAI_EMBEDDING_DIMENSIONS` for vector column dimension (default `2000`)
+
+## Docker
+
+Build and run API + Postgres (pgvector):
+
+```bash
+docker compose up --build
+```
+
+API: `http://localhost:8000`, Postgres: `localhost:5432`.
+
+Then run migrations from the API container:
+
+```bash
+docker compose exec api alembic upgrade head
 ```
 
 ## Ask one question

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from llama_index.embeddings.openai import OpenAIEmbedding
+from rank_bm25 import BM25Okapi
 
 from km_agent.indexing import load_index
 from km_agent.pgvector_backend import list_pgvector_topics, query_pgvector_rows
@@ -30,6 +31,10 @@ def _tokenize(text: str) -> set[str]:
     return {t.lower() for t in TOKEN_RE.findall(text)}
 
 
+def _tokenize_list(text: str) -> list[str]:
+    return [t.lower() for t in TOKEN_RE.findall(text)]
+
+
 class KnowledgeRetriever:
     def __init__(self, top_k: int = 8, default_topics: list[str] | None = None):
         self._top_k = top_k
@@ -41,6 +46,9 @@ class KnowledgeRetriever:
         self._embed_model = None
         self._known_topics: set[str] = set()
         self._last_route_summary = "global"
+        self._vector_weight = 0.70
+        self._bm25_weight = 0.20
+        self._lexical_weight = 0.10
 
     @classmethod
     def from_persist_dir(
@@ -107,6 +115,7 @@ class KnowledgeRetriever:
                 topic_filter=explicit_topic_filter,
             )
             return self._rank_candidates(
+                query=query,
                 raw_results=raw_results,
                 query_tokens=query_tokens,
                 limit=limit,
@@ -129,6 +138,7 @@ class KnowledgeRetriever:
                 topic_filter=routed_topics,
             )
             ranked_routed = self._rank_candidates(
+                query=query,
                 raw_results=routed_results,
                 query_tokens=query_tokens,
                 limit=limit,
@@ -146,6 +156,7 @@ class KnowledgeRetriever:
                     topic_filter=None,
                 )
             ranked_global = self._rank_candidates(
+                query=query,
                 raw_results=probe_results,
                 query_tokens=query_tokens,
                 limit=limit,
@@ -169,6 +180,7 @@ class KnowledgeRetriever:
             )
         self._last_route_summary = "auto:none -> global"
         return self._rank_candidates(
+            query=query,
             raw_results=probe_results,
             query_tokens=query_tokens,
             limit=limit,
@@ -184,13 +196,14 @@ class KnowledgeRetriever:
 
     def _rank_candidates(
         self,
+        query: str,
         raw_results: list[dict[str, Any]],
         query_tokens: set[str],
         limit: int,
         code_only: bool,
         topic_filter: set[str] | None,
     ) -> list[RetrievedChunk]:
-        ranked: list[tuple[float, RetrievedChunk]] = []
+        filtered: list[dict[str, Any]] = []
         for item in raw_results:
             metadata = item["metadata"]
             topic = item["topic"]
@@ -199,21 +212,37 @@ class KnowledgeRetriever:
             is_code = bool(metadata.get("is_code", item["is_code"]))
             if code_only and not is_code:
                 continue
+            filtered.append(item)
 
-            text = item["text"]
-            vector_score = float(item["vector_score"])
-            lexical = self._lexical_overlap(query_tokens, text)
-            final_score = 0.85 * vector_score + 0.15 * lexical
+        if not filtered:
+            return []
 
+        texts = [str(item["text"]) for item in filtered]
+        vector_scores = [float(item["vector_score"]) for item in filtered]
+        lexical_scores = [self._lexical_overlap(query_tokens, text) for text in texts]
+        bm25_scores = self._bm25_scores(query, texts)
+
+        normalized_vector = self._normalize_scores(vector_scores)
+        normalized_bm25 = self._normalize_scores(bm25_scores)
+
+        ranked: list[tuple[float, RetrievedChunk]] = []
+        for i, item in enumerate(filtered):
+            metadata = item["metadata"]
+            text = texts[i]
+            final_score = (
+                self._vector_weight * normalized_vector[i]
+                + self._bm25_weight * normalized_bm25[i]
+                + self._lexical_weight * lexical_scores[i]
+            )
             ranked.append(
                 (
                     final_score,
                     RetrievedChunk(
-                        topic=topic,
+                        topic=item["topic"],
                         text=text,
                         path=str(metadata.get("path", "")),
                         heading=str(metadata.get("heading", "root")),
-                        is_code=is_code,
+                        is_code=bool(metadata.get("is_code", item["is_code"])),
                         language=str(metadata.get("language", "")),
                         score=final_score,
                     ),
@@ -367,6 +396,31 @@ class KnowledgeRetriever:
             return 0.0
         overlap = len(query_tokens.intersection(text_tokens))
         return overlap / max(len(query_tokens), 1)
+
+    @staticmethod
+    def _bm25_scores(query: str, texts: list[str]) -> list[float]:
+        if not texts:
+            return []
+        query_tokens = _tokenize_list(query)
+        if not query_tokens:
+            return [0.0 for _ in texts]
+
+        corpus_tokens: list[list[str]] = []
+        for text in texts:
+            tokens = _tokenize_list(text)
+            corpus_tokens.append(tokens if tokens else ["_empty_"])
+        bm25 = BM25Okapi(corpus_tokens)
+        return [float(score) for score in bm25.get_scores(query_tokens)]
+
+    @staticmethod
+    def _normalize_scores(scores: list[float]) -> list[float]:
+        if not scores:
+            return []
+        max_score = max(scores)
+        min_score = min(scores)
+        if max_score - min_score <= 1e-9:
+            return [1.0 if max_score > 0 else 0.0 for _ in scores]
+        return [(score - min_score) / (max_score - min_score) for score in scores]
 
     @staticmethod
     def _normalize_topics(topics: list[str] | None) -> set[str] | None:
