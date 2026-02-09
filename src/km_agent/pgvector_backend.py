@@ -114,14 +114,27 @@ def upsert_pgvector_rows(
             if create_embedding_index:
                 embedding_dim = len(rows[0].embedding)
                 if embedding_dim <= IVFFLAT_MAX_DIMS:
-                    cur.execute(
-                        sql.SQL(
-                            "CREATE INDEX IF NOT EXISTS {} ON {} USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100)"
-                        ).format(
-                            sql.Identifier(f"{bare_table_name}_embedding_ivfflat_idx"),
-                            table_ident,
+                    # Raise memory budget for index build in this session.
+                    cur.execute("SET maintenance_work_mem = '256MB'")
+                    try:
+                        cur.execute(
+                            sql.SQL(
+                                "CREATE INDEX IF NOT EXISTS {} ON {} USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100)"
+                            ).format(
+                                sql.Identifier(f"{bare_table_name}_embedding_ivfflat_idx"),
+                                table_ident,
+                            )
                         )
-                    )
+                    except psycopg.errors.ProgramLimitExceeded as exc:
+                        warnings.warn(
+                            (
+                                f"Skipping IVFFlat index for {table_name}: {exc}. "
+                                "Retrieval still works via exact search; increase maintenance_work_mem "
+                                "or reduce index lists if ANN index is required."
+                            ),
+                            RuntimeWarning,
+                            stacklevel=2,
+                        )
                 else:
                     warnings.warn(
                         (
