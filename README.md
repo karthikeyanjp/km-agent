@@ -15,6 +15,48 @@ Agentic RAG over local MkDocs-style markdown in `docs/`, built with:
 - Derives `topic` from first path segment (for `docs/mkdocs/...`, topic is `mkdocs`)
 - Answers questions with citations to source docs
 
+## Architecture Decisions
+
+- Decision: support two index backends behind one CLI.
+  - `local`: on-disk LlamaIndex vector index for simple local dev.
+  - `postgres`: pgvector table for shared/persistent server-side retrieval.
+- Decision: keep retrieval interface stable across backends.
+  - `KnowledgeRetriever` exposes the same `retrieve()` behavior for `ask`, `chat`, and `eval`.
+- Decision: keep answer generation separate from indexing.
+  - Ingestion/indexing writes retrieval data; agent layer only reads via tools (`search_docs`, `read_source`).
+- Decision: preserve source metadata in every chunk.
+  - `topic`, `path`, `heading`, `is_code`, `language` are always attached for filtering/citations.
+
+## Library Decisions
+
+- `LlamaIndex`
+  - Used for local vector index build/load and embedding integration.
+  - Chosen for straightforward document/index primitives and compatibility with OpenAI embeddings.
+- `LangChain`
+  - Used for tool-calling chat agent orchestration.
+  - Chosen for simple agent loop with explicit tools and controlled tool invocation rounds.
+- `OpenAI`
+  - `text-embedding-3-*` for embeddings and `gpt-4o-mini` (configurable) for response generation.
+  - Chosen for reliable embeddings + model quality in one provider.
+- `psycopg` + `pgvector`
+  - Used for Postgres schema management, upserts, and vector similarity queries (`<=>`).
+  - Chosen to support production-style persistent retrieval storage.
+
+## Chunking and Indexing Decisions
+
+- Decision: custom Markdown chunker instead of generic splitter defaults.
+  - Reason: preserve MkDocs nuances (`:::`, `!!!`) and template/code-heavy docs.
+- Chunking algorithm:
+  - Split by heading hierarchy first.
+  - Extract fenced code blocks into dedicated code chunks (`is_code=true`, `language=...`).
+  - Chunk prose with boundary-aware character windows + overlap.
+- Topic strategy:
+  - Topic is derived from first docs path segment (`docs/<topic>/...`).
+  - Enables `--topic` filtering in `ask`, `chat`, and `eval`.
+- Retrieval strategy:
+  - Dense similarity first (local index or pgvector cosine similarity), then lexical overlap re-rank.
+  - Keeps semantic recall while improving keyword/config/code match precision.
+
 ## Setup
 
 ```bash
