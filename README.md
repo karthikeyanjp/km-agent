@@ -38,6 +38,12 @@ Optional flags:
 km-agent build-index --docs-dir docs --persist-dir .rag/index --embedding-model text-embedding-3-large
 ```
 
+Build directly into PostgreSQL (pgvector):
+
+```bash
+km-agent build-index --backend postgres --postgres-dsn "postgresql://postgres:postgres@localhost:5432/km_agent" --pg-table km_agent_chunks
+```
+
 This supports nested corpora such as:
 
 ```text
@@ -51,6 +57,12 @@ docs/
 
 ```bash
 km-agent ask "How does MkDocs resolve navigation from nav config?"
+```
+
+Ask from PostgreSQL-backed index:
+
+```bash
+km-agent ask "How does nav work?" --backend postgres --postgres-dsn "postgresql://postgres:postgres@localhost:5432/km_agent" --pg-table km_agent_chunks
 ```
 
 Scope retrieval to specific topic(s):
@@ -71,6 +83,10 @@ km-agent chat
 km-agent chat --topic mkdocs
 ```
 
+```bash
+km-agent chat --backend postgres --postgres-dsn "postgresql://postgres:postgres@localhost:5432/km_agent" --pg-table km_agent_chunks
+```
+
 ## Evaluate retrieval
 
 Use the default eval set:
@@ -89,6 +105,10 @@ km-agent eval --eval-file eval/questions.yaml --json-out .rag/eval/report.json
 km-agent eval --topic mkdocs --min-hit-rate 0.70
 ```
 
+```bash
+km-agent eval --backend postgres --postgres-dsn "postgresql://postgres:postgres@localhost:5432/km_agent" --pg-table km_agent_chunks
+```
+
 Fail in CI when retrieval quality drops below threshold:
 
 ```bash
@@ -98,5 +118,6 @@ km-agent eval --min-hit-rate 0.70
 ## Notes
 
 - This starter is optimized for markdown docs in your local repo.
+- It supports two backends: `local` (LlamaIndex persisted index) and `postgres` (pgvector).
 - It uses dense retrieval with a lexical re-rank heuristic for better code/config matches.
 - The eval harness reports `hit_rate`, `MRR`, and recall for expected topics/paths/keywords/headings.
