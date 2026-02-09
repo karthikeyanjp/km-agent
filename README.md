@@ -57,6 +57,10 @@ Agentic RAG over local MkDocs-style markdown in `docs/`, built with:
 - Retrieval strategy:
   - Dense similarity first (local index or pgvector cosine similarity), then lexical overlap re-rank.
   - Keeps semantic recall while improving keyword/config/code match precision.
+  - Automatic topic-router is applied when no `--topic` filter is provided:
+    - Step 1: lexical routing against known topic names.
+    - Step 2: semantic probe across all topics if lexical routing is inconclusive.
+    - Step 3: topic-scoped retrieval, with automatic fallback to global retrieval if routed results are weak.
 
 ## Setup
 
@@ -107,6 +111,8 @@ docs/
 ```bash
 km-agent ask "How does MkDocs resolve navigation from nav config?"
 ```
+
+By default (without `--topic`), retrieval auto-routes to likely topic(s) first and falls back to global search when needed.
 
 Ask from PostgreSQL-backed index:
 

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from llama_index.embeddings.openai import OpenAIEmbedding
 
 from km_agent.indexing import load_index
-from km_agent.pgvector_backend import query_pgvector_rows
+from km_agent.pgvector_backend import list_pgvector_topics, query_pgvector_rows
 
 
 TOKEN_RE = re.compile(r"[a-zA-Z0-9_]+")
@@ -33,10 +35,12 @@ class KnowledgeRetriever:
         self._top_k = top_k
         self._default_topics = self._normalize_topics(default_topics)
         self._backend = "local"
-        self._retriever = None
+        self._index = None
         self._postgres_dsn = ""
         self._pg_table = ""
         self._embed_model = None
+        self._known_topics: set[str] = set()
+        self._last_route_summary = "global"
 
     @classmethod
     def from_persist_dir(
@@ -54,7 +58,8 @@ class KnowledgeRetriever:
             embedding_dimensions=embedding_dimensions,
         )
         retriever._backend = "local"
-        retriever._retriever = index.as_retriever(similarity_top_k=max(top_k * 3, top_k))
+        retriever._index = index
+        retriever._known_topics = _load_topics_from_manifest(persist_dir)
         return retriever
 
     @classmethod
@@ -75,6 +80,10 @@ class KnowledgeRetriever:
         if embedding_dimensions is not None:
             kwargs["dimensions"] = embedding_dimensions
         retriever._embed_model = OpenAIEmbedding(**kwargs)
+        try:
+            retriever._known_topics = set(list_pgvector_topics(postgres_dsn=postgres_dsn, table_name=pg_table))
+        except Exception:
+            retriever._known_topics = set()
         return retriever
 
     def retrieve(
@@ -84,21 +93,103 @@ class KnowledgeRetriever:
         code_only: bool = False,
         topics: list[str] | None = None,
     ) -> list[RetrievedChunk]:
-        limit = top_k or self._top_k
-        topic_filter = self._normalize_topics(topics) or self._default_topics
+        limit = max(1, top_k or self._top_k)
+        explicit_topic_filter = self._normalize_topics(topics) or self._default_topics
         query_tokens = _tokenize(query)
         candidate_limit = max(limit * 3, limit)
 
-        if self._backend == "postgres":
-            raw_results = self._retrieve_pgvector_candidates(
+        if explicit_topic_filter:
+            self._last_route_summary = f"manual:{','.join(sorted(explicit_topic_filter))}"
+            raw_results = self._fetch_candidates(
                 query=query,
                 top_k=candidate_limit,
                 code_only=code_only,
-                topic_filter=topic_filter,
+                topic_filter=explicit_topic_filter,
             )
-        else:
-            raw_results = self._retrieve_local_candidates(query=query)
+            return self._rank_candidates(
+                raw_results=raw_results,
+                query_tokens=query_tokens,
+                limit=limit,
+                code_only=code_only,
+                topic_filter=explicit_topic_filter,
+            )
 
+        routed_topics, probe_results = self._route_topics(
+            query=query,
+            query_tokens=query_tokens,
+            code_only=code_only,
+            candidate_limit=candidate_limit,
+        )
+
+        if routed_topics:
+            routed_results = self._fetch_candidates(
+                query=query,
+                top_k=candidate_limit,
+                code_only=code_only,
+                topic_filter=routed_topics,
+            )
+            ranked_routed = self._rank_candidates(
+                raw_results=routed_results,
+                query_tokens=query_tokens,
+                limit=limit,
+                code_only=code_only,
+                topic_filter=routed_topics,
+            )
+            if not self._should_fallback_to_global(ranked_routed, limit):
+                self._last_route_summary = f"auto:{','.join(sorted(routed_topics))}"
+                return ranked_routed
+            if probe_results is None:
+                probe_results = self._fetch_candidates(
+                    query=query,
+                    top_k=candidate_limit,
+                    code_only=code_only,
+                    topic_filter=None,
+                )
+            ranked_global = self._rank_candidates(
+                raw_results=probe_results,
+                query_tokens=query_tokens,
+                limit=limit,
+                code_only=code_only,
+                topic_filter=None,
+            )
+            if len(ranked_global) >= len(ranked_routed):
+                self._last_route_summary = (
+                    f"auto:{','.join(sorted(routed_topics))} -> fallback:global"
+                )
+                return ranked_global
+            self._last_route_summary = f"auto:{','.join(sorted(routed_topics))}"
+            return ranked_routed
+
+        if probe_results is None:
+            probe_results = self._fetch_candidates(
+                query=query,
+                top_k=candidate_limit,
+                code_only=code_only,
+                topic_filter=None,
+            )
+        self._last_route_summary = "auto:none -> global"
+        return self._rank_candidates(
+            raw_results=probe_results,
+            query_tokens=query_tokens,
+            limit=limit,
+            code_only=code_only,
+            topic_filter=None,
+        )
+
+    def known_topics(self) -> list[str]:
+        return sorted(self._known_topics)
+
+    def last_route_summary(self) -> str:
+        return self._last_route_summary
+
+    def _rank_candidates(
+        self,
+        raw_results: list[dict[str, Any]],
+        query_tokens: set[str],
+        limit: int,
+        code_only: bool,
+        topic_filter: set[str] | None,
+    ) -> list[RetrievedChunk]:
         ranked: list[tuple[float, RetrievedChunk]] = []
         for item in raw_results:
             metadata = item["metadata"]
@@ -131,6 +222,122 @@ class KnowledgeRetriever:
 
         ranked.sort(key=lambda x: x[0], reverse=True)
         return [chunk for _, chunk in ranked[:limit]]
+
+    def _fetch_candidates(
+        self,
+        query: str,
+        top_k: int,
+        code_only: bool,
+        topic_filter: set[str] | None,
+    ) -> list[dict[str, Any]]:
+        if self._backend == "postgres":
+            return self._retrieve_pgvector_candidates(
+                query=query,
+                top_k=top_k,
+                code_only=code_only,
+                topic_filter=topic_filter,
+            )
+        return self._retrieve_local_candidates(query=query, top_k=top_k)
+
+    def _route_topics(
+        self,
+        query: str,
+        query_tokens: set[str],
+        code_only: bool,
+        candidate_limit: int,
+    ) -> tuple[set[str] | None, list[dict[str, Any]] | None]:
+        if len(self._known_topics) <= 1:
+            return None, None
+
+        lexical_topics = self._lexical_topic_route(query=query, query_tokens=query_tokens)
+        if lexical_topics:
+            return lexical_topics, None
+
+        probe_results = self._fetch_candidates(
+            query=query,
+            top_k=max(candidate_limit, 18),
+            code_only=code_only,
+            topic_filter=None,
+        )
+        semantic_topics = self._semantic_topic_route(probe_results)
+        return semantic_topics, probe_results
+
+    def _lexical_topic_route(self, query: str, query_tokens: set[str]) -> set[str] | None:
+        query_lower = query.lower()
+        scores: list[tuple[str, int]] = []
+
+        for topic in sorted(self._known_topics):
+            topic_tokens = _tokenize(topic)
+            if not topic_tokens and topic != "_root":
+                continue
+            score = 0
+            if topic in query_lower:
+                score += 3
+            score += len(query_tokens.intersection(topic_tokens)) * 2
+            if score > 0:
+                scores.append((topic, score))
+
+        if not scores:
+            return None
+
+        scores.sort(key=lambda item: item[1], reverse=True)
+        if len(scores) == 1:
+            return {scores[0][0]}
+
+        best_topic, best_score = scores[0]
+        second_score = scores[1][1]
+        if best_score >= second_score + 2:
+            return {best_topic}
+        top_topics = [topic for topic, score in scores if score == best_score]
+        return set(top_topics[:2])
+
+    @staticmethod
+    def _semantic_topic_route(probe_results: list[dict[str, Any]]) -> set[str] | None:
+        if not probe_results:
+            return None
+
+        by_topic: dict[str, dict[str, float]] = {}
+        for row in probe_results:
+            topic = str(row.get("topic", "")).strip().lower()
+            if not topic:
+                continue
+            bucket = by_topic.setdefault(topic, {"score_sum": 0.0, "hits": 0.0})
+            bucket["score_sum"] += max(float(row.get("vector_score", 0.0)), 0.0)
+            bucket["hits"] += 1.0
+
+        if not by_topic:
+            return None
+
+        ranked_topics: list[tuple[str, float, float]] = []
+        for topic, payload in by_topic.items():
+            hits = payload["hits"]
+            base = payload["score_sum"] / max(hits, 1.0)
+            routed_score = base + min(hits, 3.0) * 0.03
+            ranked_topics.append((topic, routed_score, hits))
+
+        ranked_topics.sort(key=lambda item: item[1], reverse=True)
+        if len(ranked_topics) == 1:
+            return {ranked_topics[0][0]}
+
+        best_topic, best_score, best_hits = ranked_topics[0]
+        second_topic, second_score, second_hits = ranked_topics[1]
+
+        if best_score >= second_score * 1.15:
+            return {best_topic}
+        if best_hits >= 2 and best_score >= second_score * 1.05:
+            return {best_topic}
+        if (best_hits + second_hits) >= 3:
+            return {best_topic, second_topic}
+        return None
+
+    @staticmethod
+    def _should_fallback_to_global(routed_chunks: list[RetrievedChunk], limit: int) -> bool:
+        if not routed_chunks:
+            return True
+        minimum = max(1, min(3, limit // 2 if limit > 1 else 1))
+        if len(routed_chunks) < minimum:
+            return True
+        return routed_chunks[0].score < 0.20
 
     def format_chunks(self, chunks: list[RetrievedChunk], max_chars_per_chunk: int = 700) -> str:
         if not chunks:
@@ -168,11 +375,12 @@ class KnowledgeRetriever:
         normalized = {topic.strip().lower() for topic in topics if topic and topic.strip()}
         return normalized or None
 
-    def _retrieve_local_candidates(self, query: str) -> list[dict]:
-        if self._retriever is None:
+    def _retrieve_local_candidates(self, query: str, top_k: int) -> list[dict[str, Any]]:
+        if self._index is None:
             raise RuntimeError("Local retriever is not initialized.")
-        nodes = self._retriever.retrieve(query)
-        results: list[dict] = []
+        retriever = self._index.as_retriever(similarity_top_k=max(top_k, self._top_k))
+        nodes = retriever.retrieve(query)
+        results: list[dict[str, Any]] = []
         for item in nodes:
             node = item.node
             metadata = node.metadata or {}
@@ -195,7 +403,7 @@ class KnowledgeRetriever:
         top_k: int,
         code_only: bool,
         topic_filter: set[str] | None,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         if self._embed_model is None:
             raise RuntimeError("Postgres retriever is not initialized.")
         query_embedding = self._embed_model.get_text_embedding(query)
@@ -207,7 +415,7 @@ class KnowledgeRetriever:
             code_only=code_only,
             topics=sorted(topic_filter) if topic_filter else None,
         )
-        results: list[dict] = []
+        results: list[dict[str, Any]] = []
         for row in rows:
             topic = str(row.get("topic", "_root")).strip().lower() or "_root"
             path = str(row.get("path", ""))
@@ -232,3 +440,24 @@ class KnowledgeRetriever:
                 }
             )
         return results
+
+
+def _load_topics_from_manifest(persist_dir: Path) -> set[str]:
+    manifest_path = persist_dir / "chunks.jsonl"
+    if not manifest_path.exists():
+        return set()
+
+    topics: set[str] = set()
+    with manifest_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            row = line.strip()
+            if not row:
+                continue
+            try:
+                payload = json.loads(row)
+            except json.JSONDecodeError:
+                continue
+            topic = str(payload.get("topic", "")).strip().lower()
+            if topic:
+                topics.add(topic)
+    return topics

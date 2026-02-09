@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import warnings
 
 import typer
 from dotenv import load_dotenv
@@ -12,6 +13,14 @@ from km_agent.retrieval import KnowledgeRetriever
 
 
 app = typer.Typer(help="Agentic RAG over local MkDocs-style markdown.")
+
+
+def _suppress_langchain_py314_warning() -> None:
+    warnings.filterwarnings(
+        "ignore",
+        message="Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.",
+        category=UserWarning,
+    )
 
 
 def _normalize_topic_inputs(topics: list[str] | None) -> list[str] | None:
@@ -110,6 +119,7 @@ def ask_cmd(
     pg_table: str | None = typer.Option(None, help="PostgreSQL table name for pgvector backend."),
 ) -> None:
     """Ask one question using the existing index."""
+    _suppress_langchain_py314_warning()
     from km_agent.agent import RagAgentSession
 
     load_dotenv()
@@ -167,6 +177,7 @@ def chat_cmd(
     pg_table: str | None = typer.Option(None, help="PostgreSQL table name for pgvector backend."),
 ) -> None:
     """Start interactive chat session."""
+    _suppress_langchain_py314_warning()
     from km_agent.agent import RagAgentSession
 
     load_dotenv()

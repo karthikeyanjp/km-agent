@@ -85,7 +85,8 @@ class RagAgentSession:
             """Search documentation chunks. Optionally restrict to comma-separated topics."""
             topics = [t.strip() for t in topics_csv.split(",") if t.strip()] if topics_csv else None
             chunks = retriever.retrieve(query=query, top_k=top_k, code_only=code_only, topics=topics)
-            return retriever.format_chunks(chunks)
+            route = retriever.last_route_summary()
+            return f"Routing: {route}\n\n{retriever.format_chunks(chunks)}"
 
         @tool
         def read_source(path: str, heading: str = "", max_chars: int = 1800) -> str:

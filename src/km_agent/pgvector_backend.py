@@ -209,6 +209,29 @@ def query_pgvector_rows(
     return results
 
 
+def list_pgvector_topics(
+    postgres_dsn: str,
+    table_name: str,
+) -> list[str]:
+    schema_name, bare_table_name = _split_table_name(table_name)
+    table_ident = sql.Identifier(schema_name, bare_table_name)
+
+    query = sql.SQL(
+        """
+        SELECT DISTINCT lower(topic) AS topic
+        FROM {}
+        WHERE topic IS NOT NULL AND topic <> ''
+        ORDER BY topic
+        """
+    ).format(table_ident)
+
+    with psycopg.connect(postgres_dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(query)
+            rows = cur.fetchall()
+    return [str(row[0]).strip().lower() for row in rows if row and row[0]]
+
+
 def _split_table_name(table_name: str) -> tuple[str, str]:
     value = table_name.strip()
     if not value:
