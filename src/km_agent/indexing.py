@@ -4,7 +4,7 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from llama_index.core import Settings, StorageContext, VectorStoreIndex, load_index_from_storage
+from llama_index.core import StorageContext, VectorStoreIndex, load_index_from_storage
 from llama_index.embeddings.openai import OpenAIEmbedding
 
 from km_agent.ingestion import ChunkRecord, load_markdown_documents
@@ -20,8 +20,8 @@ def build_index(
     docs, records = load_markdown_documents(docs_dir)
     persist_dir.mkdir(parents=True, exist_ok=True)
 
-    Settings.embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
-    index = VectorStoreIndex.from_documents(docs, show_progress=True)
+    embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
+    index = VectorStoreIndex.from_documents(docs, show_progress=True, embed_model=embed_model)
     index.storage_context.persist(persist_dir=str(persist_dir))
     _write_manifest(persist_dir, records)
 
@@ -46,8 +46,7 @@ def build_index_pgvector(
     if not records:
         return {"documents": 0, "chunks": 0, "files": 0, "topics": 0}
 
-    Settings.embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
-    embed_model = Settings.embed_model
+    embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
 
     texts = [record.text for record in records]
     embeddings = _embed_texts(embed_model, texts, batch_size=batch_size)
@@ -87,9 +86,9 @@ def build_index_pgvector(
 
 
 def load_index(persist_dir: Path, embedding_model: str, embedding_dimensions: int | None = None):
-    Settings.embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
+    embed_model = _create_openai_embedding(embedding_model=embedding_model, embedding_dimensions=embedding_dimensions)
     storage_context = StorageContext.from_defaults(persist_dir=str(persist_dir))
-    return load_index_from_storage(storage_context)
+    return load_index_from_storage(storage_context, embed_model=embed_model)
 
 
 def _write_manifest(persist_dir: Path, records: list[ChunkRecord]) -> None:

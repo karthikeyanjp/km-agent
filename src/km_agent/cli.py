@@ -5,7 +5,6 @@ from pathlib import Path
 import typer
 from dotenv import load_dotenv
 
-from km_agent.agent import RagAgentSession
 from km_agent.config import ensure_openai_api_key, ensure_postgres_dsn, load_config
 from km_agent.eval_harness import format_report, load_eval_cases, run_retrieval_eval, write_report_json
 from km_agent.indexing import build_index, build_index_pgvector
@@ -111,6 +110,8 @@ def ask_cmd(
     pg_table: str | None = typer.Option(None, help="PostgreSQL table name for pgvector backend."),
 ) -> None:
     """Ask one question using the existing index."""
+    from km_agent.agent import RagAgentSession
+
     load_dotenv()
     cfg = load_config()
     ensure_openai_api_key()
@@ -166,6 +167,8 @@ def chat_cmd(
     pg_table: str | None = typer.Option(None, help="PostgreSQL table name for pgvector backend."),
 ) -> None:
     """Start interactive chat session."""
+    from km_agent.agent import RagAgentSession
+
     load_dotenv()
     cfg = load_config()
     ensure_openai_api_key()
