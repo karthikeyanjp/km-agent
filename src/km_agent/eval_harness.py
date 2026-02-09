@@ -14,6 +14,7 @@ from km_agent.retrieval import KnowledgeRetriever, RetrievedChunk
 class EvalCase:
     case_id: str
     query: str
+    expected_topics: list[str]
     expected_paths: list[str]
     expected_keywords: list[str]
     expected_headings: list[str]
@@ -28,9 +29,11 @@ class CaseResult:
     top_k: int
     hit_at_k: bool
     reciprocal_rank: float
+    topic_recall: float | None
     path_recall: float | None
     keyword_recall: float | None
     heading_recall: float | None
+    retrieved_topics: list[str]
     retrieved_paths: list[str]
     retrieved_headings: list[str]
 
@@ -40,6 +43,7 @@ class EvalSummary:
     total_cases: int
     hit_rate: float
     mean_mrr: float
+    mean_topic_recall: float | None
     mean_path_recall: float | None
     mean_keyword_recall: float | None
     mean_heading_recall: float | None
@@ -68,6 +72,7 @@ def load_eval_cases(eval_file: Path) -> list[EvalCase]:
         query = str(item.get("query", "")).strip()
         if not query:
             raise ValueError(f"Case '{case_id}' has empty query")
+        expected_topics = _string_list(item.get("expected_topics", []))
         expected_paths = _string_list(item.get("expected_paths", []))
         expected_keywords = _string_list(item.get("expected_keywords", []))
         expected_headings = _string_list(item.get("expected_headings", []))
@@ -78,6 +83,7 @@ def load_eval_cases(eval_file: Path) -> list[EvalCase]:
             EvalCase(
                 case_id=case_id,
                 query=query,
+                expected_topics=expected_topics,
                 expected_paths=expected_paths,
                 expected_keywords=expected_keywords,
                 expected_headings=expected_headings,
@@ -92,12 +98,18 @@ def run_retrieval_eval(
     retriever: KnowledgeRetriever,
     cases: list[EvalCase],
     default_top_k: int = 8,
+    topics: list[str] | None = None,
 ) -> EvalReport:
     results: list[CaseResult] = []
 
     for case in cases:
         top_k = case.top_k or default_top_k
-        chunks = retriever.retrieve(query=case.query, top_k=top_k, code_only=case.code_only)
+        chunks = retriever.retrieve(
+            query=case.query,
+            top_k=top_k,
+            code_only=case.code_only,
+            topics=topics,
+        )
         results.append(_score_case(case=case, chunks=chunks, top_k=top_k))
 
     summary = _build_summary(results)
@@ -111,6 +123,7 @@ def format_report(report: EvalReport) -> str:
         f"- total_cases: {summary.total_cases}",
         f"- hit_rate: {summary.hit_rate:.3f}",
         f"- mean_mrr: {summary.mean_mrr:.3f}",
+        f"- mean_topic_recall: {_fmt_optional(summary.mean_topic_recall)}",
         f"- mean_path_recall: {_fmt_optional(summary.mean_path_recall)}",
         f"- mean_keyword_recall: {_fmt_optional(summary.mean_keyword_recall)}",
         f"- mean_heading_recall: {_fmt_optional(summary.mean_heading_recall)}",
@@ -122,11 +135,14 @@ def format_report(report: EvalReport) -> str:
         lines.append(
             (
                 f"- {case.case_id}: hit@{case.top_k}={str(case.hit_at_k).lower()} "
-                f"mrr={case.reciprocal_rank:.3f} path_recall={_fmt_optional(case.path_recall)} "
+                f"mrr={case.reciprocal_rank:.3f} topic_recall={_fmt_optional(case.topic_recall)} "
+                f"path_recall={_fmt_optional(case.path_recall)} "
                 f"keyword_recall={_fmt_optional(case.keyword_recall)} "
                 f"heading_recall={_fmt_optional(case.heading_recall)}"
             )
         )
+        if case.retrieved_topics:
+            lines.append(f"  retrieved_topics: {', '.join(case.retrieved_topics[:5])}")
         if case.retrieved_paths:
             lines.append(f"  retrieved_paths: {', '.join(case.retrieved_paths[:5])}")
     return "\n".join(lines)
@@ -142,10 +158,12 @@ def write_report_json(report: EvalReport, output_path: Path) -> None:
 
 
 def _score_case(case: EvalCase, chunks: list[RetrievedChunk], top_k: int) -> CaseResult:
+    expected_topics = {topic.lower() for topic in case.expected_topics}
     expected_paths = {_normalize_path(p) for p in case.expected_paths}
     expected_keywords = {k.lower() for k in case.expected_keywords}
     expected_headings = {h.lower() for h in case.expected_headings}
 
+    retrieved_topics = [chunk.topic for chunk in chunks]
     retrieved_paths = [_normalize_path(chunk.path) for chunk in chunks]
     retrieved_headings = [chunk.heading for chunk in chunks]
     retrieved_joined = "\n".join(chunk.text for chunk in chunks).lower()
@@ -153,6 +171,13 @@ def _score_case(case: EvalCase, chunks: list[RetrievedChunk], top_k: int) -> Cas
     first_path_rank = _first_matching_rank(expected_paths, retrieved_paths)
     hit_at_k = first_path_rank is not None if expected_paths else False
     reciprocal_rank = (1.0 / first_path_rank) if first_path_rank else 0.0
+
+    topic_recall: float | None
+    if expected_topics:
+        found_topics = {topic for topic in retrieved_topics if topic in expected_topics}
+        topic_recall = len(found_topics) / max(len(expected_topics), 1)
+    else:
+        topic_recall = None
 
     path_recall: float | None
     if expected_paths:
@@ -185,9 +210,11 @@ def _score_case(case: EvalCase, chunks: list[RetrievedChunk], top_k: int) -> Cas
         top_k=top_k,
         hit_at_k=hit_at_k,
         reciprocal_rank=reciprocal_rank,
+        topic_recall=topic_recall,
         path_recall=path_recall,
         keyword_recall=keyword_recall,
         heading_recall=heading_recall,
+        retrieved_topics=retrieved_topics,
         retrieved_paths=retrieved_paths,
         retrieved_headings=retrieved_headings,
     )
@@ -197,6 +224,7 @@ def _build_summary(results: list[CaseResult]) -> EvalSummary:
     total = len(results)
     hit_rate = _avg([1.0 if result.hit_at_k else 0.0 for result in results]) if total else 0.0
     mean_mrr = _avg([result.reciprocal_rank for result in results]) if total else 0.0
+    mean_topic_recall = _avg_optional([result.topic_recall for result in results])
     mean_path_recall = _avg_optional([result.path_recall for result in results])
     mean_keyword_recall = _avg_optional([result.keyword_recall for result in results])
     mean_heading_recall = _avg_optional([result.heading_recall for result in results])
@@ -204,6 +232,7 @@ def _build_summary(results: list[CaseResult]) -> EvalSummary:
         total_cases=total,
         hit_rate=hit_rate,
         mean_mrr=mean_mrr,
+        mean_topic_recall=mean_topic_recall,
         mean_path_recall=mean_path_recall,
         mean_keyword_recall=mean_keyword_recall,
         mean_heading_recall=mean_heading_recall,
@@ -249,4 +278,3 @@ def _avg_optional(values: list[float | None]) -> float | None:
 
 def _fmt_optional(value: float | None) -> str:
     return f"{value:.3f}" if value is not None else "n/a"
-

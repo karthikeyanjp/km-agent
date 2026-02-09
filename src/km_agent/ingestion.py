@@ -17,6 +17,7 @@ MKDOCS_DIRECTIVE_RE = re.compile(r"^\s*(:::|!!!)\b", re.MULTILINE)
 @dataclass(frozen=True)
 class ChunkRecord:
     chunk_id: str
+    topic: str
     path: str
     heading: str
     text: str
@@ -111,7 +112,14 @@ def _chunk_id(path: str, heading: str, index: int, is_code: bool, text: str) -> 
     return digest
 
 
-def _section_to_chunks(path: str, heading: str, text: str) -> list[ChunkRecord]:
+def _topic_from_rel_path(rel_path: str) -> str:
+    parts = rel_path.split("/")
+    if len(parts) > 1:
+        return parts[0]
+    return "_root"
+
+
+def _section_to_chunks(path: str, topic: str, heading: str, text: str) -> list[ChunkRecord]:
     chunks: list[ChunkRecord] = []
     has_mkdocs_directive = bool(MKDOCS_DIRECTIVE_RE.search(text))
 
@@ -125,6 +133,7 @@ def _section_to_chunks(path: str, heading: str, text: str) -> list[ChunkRecord]:
         chunks.append(
             ChunkRecord(
                 chunk_id=chunk_id,
+                topic=topic,
                 path=path,
                 heading=heading,
                 text=part,
@@ -145,6 +154,7 @@ def _section_to_chunks(path: str, heading: str, text: str) -> list[ChunkRecord]:
         chunks.append(
             ChunkRecord(
                 chunk_id=chunk_id,
+                topic=topic,
                 path=path,
                 heading=code_heading,
                 text=code_text,
@@ -163,7 +173,8 @@ def load_markdown_documents(docs_dir: Path) -> tuple[list[Document], list[ChunkR
     records: list[ChunkRecord] = []
 
     for path in _md_files(docs_dir):
-        rel_path = str(path.relative_to(docs_dir))
+        rel_path = path.relative_to(docs_dir).as_posix()
+        topic = _topic_from_rel_path(rel_path)
         raw = path.read_text(encoding="utf-8")
         frontmatter, body = _split_frontmatter(raw)
         sections = _split_sections(body)
@@ -173,6 +184,7 @@ def load_markdown_documents(docs_dir: Path) -> tuple[list[Document], list[ChunkR
             for i, part in enumerate(fm_chunks):
                 record = ChunkRecord(
                     chunk_id=_chunk_id(rel_path, "frontmatter", i, False, part),
+                    topic=topic,
                     path=rel_path,
                     heading="frontmatter",
                     text=part,
@@ -183,13 +195,14 @@ def load_markdown_documents(docs_dir: Path) -> tuple[list[Document], list[ChunkR
                 records.append(record)
 
         for heading, section_text in sections:
-            records.extend(_section_to_chunks(rel_path, heading, section_text))
+            records.extend(_section_to_chunks(rel_path, topic, heading, section_text))
 
     for record in records:
         documents.append(
             Document(
                 text=record.text,
                 metadata={
+                    "topic": record.topic,
                     "path": record.path,
                     "heading": record.heading,
                     "is_code": record.is_code,
@@ -201,4 +214,3 @@ def load_markdown_documents(docs_dir: Path) -> tuple[list[Document], list[ChunkR
         )
 
     return documents, records
-

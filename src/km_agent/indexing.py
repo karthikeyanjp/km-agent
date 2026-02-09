@@ -19,7 +19,12 @@ def build_index(docs_dir: Path, persist_dir: Path, embedding_model: str) -> dict
     index.storage_context.persist(persist_dir=str(persist_dir))
     _write_manifest(persist_dir, records)
 
-    return {"documents": len(docs), "chunks": len(records), "files": len({r.path for r in records})}
+    return {
+        "documents": len(docs),
+        "chunks": len(records),
+        "files": len({r.path for r in records}),
+        "topics": len({r.topic for r in records}),
+    }
 
 
 def load_index(persist_dir: Path, embedding_model: str):
@@ -33,4 +38,3 @@ def _write_manifest(persist_dir: Path, records: list[ChunkRecord]) -> None:
     with manifest_path.open("w", encoding="utf-8") as f:
         for record in records:
             f.write(json.dumps(asdict(record), ensure_ascii=True) + "\n")
-

@@ -6,6 +6,7 @@ __pycache__/
 .env
 .rag/
 eval/results/
+docs/
 *.pyc
 *.pyo
 *.pyd

@@ -76,9 +76,15 @@ class RagAgentSession:
         docs_dir = self._docs_dir
 
         @tool
-        def search_docs(query: str, top_k: int = 6, code_only: bool = False) -> str:
-            """Search documentation chunks. Use for factual retrieval and citations."""
-            chunks = retriever.retrieve(query=query, top_k=top_k, code_only=code_only)
+        def search_docs(
+            query: str,
+            top_k: int = 6,
+            code_only: bool = False,
+            topics_csv: str = "",
+        ) -> str:
+            """Search documentation chunks. Optionally restrict to comma-separated topics."""
+            topics = [t.strip() for t in topics_csv.split(",") if t.strip()] if topics_csv else None
+            chunks = retriever.retrieve(query=query, top_k=top_k, code_only=code_only, topics=topics)
             return retriever.format_chunks(chunks)
 
         @tool
@@ -158,4 +164,3 @@ def _as_text(content: Any) -> str:
                 parts.append(str(item))
         return "\n".join(parts).strip()
     return str(content)
-

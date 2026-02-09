@@ -15,6 +15,18 @@ from km_agent.retrieval import KnowledgeRetriever
 app = typer.Typer(help="Agentic RAG over local MkDocs-style markdown.")
 
 
+def _normalize_topic_inputs(topics: list[str] | None) -> list[str] | None:
+    if not topics:
+        return None
+    normalized: list[str] = []
+    for raw in topics:
+        for token in raw.split(","):
+            value = token.strip().lower()
+            if value and value not in normalized:
+                normalized.append(value)
+    return normalized or None
+
+
 @app.command("build-index")
 def build_index_cmd(
     docs_dir: Path | None = typer.Option(None, help="Path to docs directory."),
@@ -35,7 +47,9 @@ def build_index_cmd(
 
     stats = build_index(docs_dir=docs_dir, persist_dir=persist_dir, embedding_model=embedding_model)
     typer.echo(
-        f"Index built in {persist_dir} | files={stats['files']} chunks={stats['chunks']} documents={stats['documents']}"
+        "Index built in "
+        f"{persist_dir} | topics={stats['topics']} files={stats['files']} "
+        f"chunks={stats['chunks']} documents={stats['documents']}"
     )
 
 
@@ -47,6 +61,9 @@ def ask_cmd(
     model: str | None = typer.Option(None, help="OpenAI chat model."),
     embedding_model: str | None = typer.Option(None, help="OpenAI embedding model."),
     top_k: int = typer.Option(8, help="Retriever top-k."),
+    topic: list[str] | None = typer.Option(
+        None, "--topic", help="Restrict retrieval to topic(s). Repeat or pass comma-separated values."
+    ),
 ) -> None:
     """Ask one question using the existing index."""
     load_dotenv()
@@ -57,9 +74,13 @@ def ask_cmd(
     docs_dir = docs_dir or cfg.docs_dir
     model = model or cfg.chat_model
     embedding_model = embedding_model or cfg.embedding_model
+    topic_filters = _normalize_topic_inputs(topic)
 
     retriever = KnowledgeRetriever.from_persist_dir(
-        persist_dir=persist_dir, embedding_model=embedding_model, top_k=top_k
+        persist_dir=persist_dir,
+        embedding_model=embedding_model,
+        top_k=top_k,
+        default_topics=topic_filters,
     )
     session = RagAgentSession(retriever=retriever, docs_dir=docs_dir, model=model)
     answer = session.ask(question)
@@ -73,6 +94,9 @@ def chat_cmd(
     model: str | None = typer.Option(None, help="OpenAI chat model."),
     embedding_model: str | None = typer.Option(None, help="OpenAI embedding model."),
     top_k: int = typer.Option(8, help="Retriever top-k."),
+    topic: list[str] | None = typer.Option(
+        None, "--topic", help="Restrict retrieval to topic(s). Repeat or pass comma-separated values."
+    ),
 ) -> None:
     """Start interactive chat session."""
     load_dotenv()
@@ -83,9 +107,13 @@ def chat_cmd(
     docs_dir = docs_dir or cfg.docs_dir
     model = model or cfg.chat_model
     embedding_model = embedding_model or cfg.embedding_model
+    topic_filters = _normalize_topic_inputs(topic)
 
     retriever = KnowledgeRetriever.from_persist_dir(
-        persist_dir=persist_dir, embedding_model=embedding_model, top_k=top_k
+        persist_dir=persist_dir,
+        embedding_model=embedding_model,
+        top_k=top_k,
+        default_topics=topic_filters,
     )
     session = RagAgentSession(retriever=retriever, docs_dir=docs_dir, model=model)
 
@@ -110,6 +138,9 @@ def eval_cmd(
     persist_dir: Path | None = typer.Option(None, help="Path to index persistence directory."),
     embedding_model: str | None = typer.Option(None, help="OpenAI embedding model."),
     top_k: int = typer.Option(8, help="Default retriever top-k."),
+    topic: list[str] | None = typer.Option(
+        None, "--topic", help="Restrict retrieval to topic(s). Repeat or pass comma-separated values."
+    ),
     json_out: Path | None = typer.Option(None, help="Optional path to write JSON report."),
     min_hit_rate: float | None = typer.Option(
         None, help="Optional threshold for hit_rate. Command exits non-zero when below threshold."
@@ -122,6 +153,7 @@ def eval_cmd(
 
     persist_dir = persist_dir or cfg.persist_dir
     embedding_model = embedding_model or cfg.embedding_model
+    topic_filters = _normalize_topic_inputs(topic)
 
     if not eval_file.exists():
         raise typer.BadParameter(f"Eval file does not exist: {eval_file}")
@@ -131,9 +163,12 @@ def eval_cmd(
         raise typer.BadParameter(f"No eval cases found in: {eval_file}")
 
     retriever = KnowledgeRetriever.from_persist_dir(
-        persist_dir=persist_dir, embedding_model=embedding_model, top_k=top_k
+        persist_dir=persist_dir,
+        embedding_model=embedding_model,
+        top_k=top_k,
+        default_topics=topic_filters,
     )
-    report = run_retrieval_eval(retriever=retriever, cases=cases, default_top_k=top_k)
+    report = run_retrieval_eval(retriever=retriever, cases=cases, default_top_k=top_k, topics=topic_filters)
     typer.echo(format_report(report))
 
     if json_out is not None:
