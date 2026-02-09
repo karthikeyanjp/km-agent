@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "knowledge-agent"
+version = "0.1.0"
+description = "Agentic RAG over MkDocs-style markdown using LlamaIndex + LangChain + OpenAI."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "python-dotenv>=1.0.1",
+  "pyyaml>=6.0.2",
+  "typer>=0.12.5",
+  "langchain>=0.3.0",
+  "langchain-openai>=0.2.0",
+  "llama-index-core>=0.12.0",
+  "llama-index-embeddings-openai>=0.3.0",
+  "openai>=1.40.0",
+]
+
+[project.scripts]
+km-agent = "km_agent.cli:app"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]

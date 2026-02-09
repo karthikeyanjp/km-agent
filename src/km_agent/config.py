@@ -1,0 +1,35 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    docs_dir: Path
+    persist_dir: Path
+    chat_model: str
+    embedding_model: str
+
+
+def load_config() -> AppConfig:
+    load_dotenv()
+    docs_dir = Path(os.getenv("RAG_DOCS_DIR", "docs"))
+    persist_dir = Path(os.getenv("RAG_PERSIST_DIR", ".rag/index"))
+    chat_model = os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini")
+    embedding_model = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-large")
+    return AppConfig(
+        docs_dir=docs_dir,
+        persist_dir=persist_dir,
+        chat_model=chat_model,
+        embedding_model=embedding_model,
+    )
+
+
+def ensure_openai_api_key() -> None:
+    if not os.getenv("OPENAI_API_KEY"):
+        raise RuntimeError("OPENAI_API_KEY is not set. Add it to your environment or .env.")
+

@@ -1,0 +1,72 @@
+cases:
+  - id: nav-config-basics
+    query: "How does MkDocs nav configuration define navigation and what are path rules?"
+    expected_paths:
+      - user-guide/writing-your-docs.md
+    expected_keywords:
+      - "nav:"
+      - "docs_dir"
+    expected_headings:
+      - "Configure Pages and Navigation"
+
+  - id: readme-index-behavior
+    query: "What happens if both README.md and index.md exist in the same docs directory?"
+    expected_paths:
+      - user-guide/writing-your-docs.md
+    expected_keywords:
+      - "README.md"
+      - "index.md"
+    expected_headings:
+      - "Index pages"
+
+  - id: custom-theme-dir
+    query: "How do I configure theme.custom_dir in mkdocs.yml?"
+    expected_paths:
+      - dev-guide/themes.md
+      - user-guide/configuration.md
+    expected_keywords:
+      - "custom_dir"
+      - "theme:"
+      - "mkdocs.yml"
+
+  - id: extra-javascript
+    query: "How should extra_javascript be included in templates?"
+    expected_paths:
+      - dev-guide/themes.md
+      - user-guide/configuration.md
+    expected_keywords:
+      - "extra_javascript"
+      - "script_tag"
+
+  - id: cli-serve
+    query: "What is the mkdocs serve command used for?"
+    expected_paths:
+      - user-guide/cli.md
+    expected_keywords:
+      - "mkdocs serve"
+
+  - id: deploying-docs
+    query: "How can I deploy a MkDocs site?"
+    expected_paths:
+      - user-guide/deploying-your-docs.md
+    expected_keywords:
+      - "deploy"
+
+  - id: plugin-events-overview
+    query: "Where are plugin events documented and how are they used?"
+    expected_paths:
+      - dev-guide/plugins.md
+    expected_keywords:
+      - "plugin"
+      - "event"
+
+  - id: jinja-nav-code
+    query: "Show me a Jinja template example for rendering nav items."
+    expected_paths:
+      - dev-guide/themes.md
+    expected_keywords:
+      - "{% for nav_item in nav %}"
+    expected_headings:
+      - "Nav Example"
+    code_only: true
+
